@@ -12,6 +12,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .langnames import canonical_code
+from .langnames import language_name as builtin_language_name
+
 try:
     import tomllib  # Python 3.11+ (the supported runtime)
 except ModuleNotFoundError:  # pragma: no cover - dev environments < 3.11 only
@@ -114,6 +117,12 @@ class Sibling:
     module: str
     root: Path
     strings: dict[str, StringEntry]
+    # the sibling's own [app].language_names: its translations were made for
+    # the language under that name, which may not be the variant asked for
+    language_names: dict[str, str] = field(default_factory=dict)
+
+    def language_name(self, lang: str) -> str:
+        return self.language_names.get(lang) or builtin_language_name(lang)
 
 
 @dataclass
@@ -123,6 +132,10 @@ class Project:
     tone: str = ""
     base_language: str = "en"
     languages: list[str] = field(default_factory=list)
+    # [app].language_names: the name a language is given in prompts, over the
+    # built-in one (langnames.py). A changed name changes what is asked, so it
+    # is folded into the entries' src hash (see store.entry_hashes).
+    language_names: dict[str, str] = field(default_factory=dict)
     glossary: dict[str, dict[str, str]] = field(default_factory=dict)
     ollama: OllamaConfig = field(default_factory=OllamaConfig)
     adapter_name: str = ""
@@ -139,6 +152,43 @@ class Project:
     judge_mode: str = "auto"          # [validation].semantic_mode: auto | inline | phased
     ensemble_model: str | None = None  # [validation].ensemble_model: second translator
     ensemble_concurrency: str = "auto"  # [validation].ensemble_concurrency: auto|batch|phased
+
+    def language_name(self, lang: str) -> str:
+        """The name `lang` is given in prompts: [app].language_names, else
+        the built-in spelled-out name."""
+        return self.language_names.get(lang) or builtin_language_name(lang)
+
+    def name_salt(self, lang: str) -> str:
+        """Salt for the src hash of `lang`'s entries: empty while the language
+        goes by its built-in name (entries stay bit-for-bit as before), the name
+        itself once [app].language_names gives it another one. Renaming a
+        language thus marks its entries stale, manual ones too: a fix made for
+        one variant of a language is not a fix for another."""
+        name = self.language_names.get(lang)
+        if not name or name == builtin_language_name(lang) or lang == self.base_language:
+            return ""
+        return "\x00lang:" + name
+
+    def ambiguous_languages(self) -> list[str]:
+        """Bare codes configured next to a regional or script variant of the
+        same language (pt + pt-BR, es + es-419) that go by a plain name: a
+        model reads a plain "Portuguese" as its majority variant, which may
+        be the very variant configured separately."""
+        out = []
+        for lang in self.languages:
+            code = canonical_code(lang)
+            if "-" in code or self.name_salt(lang):
+                continue  # a variant itself, or named otherwise than plainly
+            if self.language_name(lang) != builtin_language_name(lang, plain=True):
+                continue  # already qualified (zh: "Simplified Chinese")
+            variants = [v for v in self.languages
+                        if v != lang and canonical_code(v).split("-")[0] == code]
+            if variants:
+                out.append(f"{lang} goes by the plain name {self.language_name(lang)!r} next to "
+                           f"{', '.join(variants)}: models read it as the majority variant; "
+                           f"name it in [app].language_names (e.g. "
+                           f"{lang} = \"{builtin_language_name(lang)} (<country>)\")")
+        return out
 
     @property
     def semantic_inline_judge(self) -> bool:
@@ -268,7 +318,12 @@ def _model_key(section: dict, key: str, default: str | None,
     return val, True
 
 
-def _build_project(root: Path, cfg: dict, require_strings: bool = True) -> Project:
+def _build_project(root: Path, cfg: dict, require_strings: bool = True,
+                   workspace_languages: list[str] | None = None) -> Project:
+    """`workspace_languages`: for a workspace member, the workspace's own list.
+    Tables keyed by language ([models], [app].language_names) are inherited
+    whole, so a key may name a language of the workspace the member lacks: it
+    does not apply there. A key that is no language of either is a typo."""
     app = cfg.get("app", {})
     languages = app.get("languages", [])
     if not languages or not isinstance(languages, list):
@@ -280,6 +335,19 @@ def _build_project(root: Path, cfg: dict, require_strings: bool = True) -> Proje
         )
     if len(set(languages)) != len(languages):
         raise ConfigError(f"{CONFIG_NAME}: duplicate entries in [app].languages")
+
+    language_names = app.get("language_names", {})
+    if not isinstance(language_names, dict):
+        raise ConfigError(f"{CONFIG_NAME}: [app].language_names must be a table of lang -> name")
+    for nlang, nname in language_names.items():
+        if not isinstance(nname, str) or not nname.strip():
+            raise ConfigError(f"{CONFIG_NAME}: [app].language_names.{nlang} must be a non-empty name")
+    known = set(languages) | set(workspace_languages or [])
+    for nlang in language_names:
+        if nlang not in known and nlang != base:  # the base may be named too (prompts only)
+            raise ConfigError(f"{CONFIG_NAME}: [app].language_names.{nlang}: "
+                              f"language not in [app].languages")
+    language_names = {k: v for k, v in language_names.items() if k in languages or k == base}
 
     glossary = cfg.get("glossary", {})
     for term, langs in glossary.items():
@@ -359,7 +427,7 @@ def _build_project(root: Path, cfg: dict, require_strings: bool = True) -> Proje
     for mlang, mname in models.items():
         if not isinstance(mname, str) or not mname:
             raise ConfigError(f"{CONFIG_NAME}: [models].{mlang} must be a model name")
-        if mlang not in languages:
+        if mlang not in known:
             raise ConfigError(f"{CONFIG_NAME}: [models].{mlang}: "
                               f"language not in [app].languages")
 
@@ -375,9 +443,10 @@ def _build_project(root: Path, cfg: dict, require_strings: bool = True) -> Proje
         tone=str(app.get("tone", "")),
         base_language=base,
         languages=list(languages),
+        language_names={k: v.strip() for k, v in language_names.items()},
         glossary=glossary,
         ollama=ollama,
-        models={k: str(v) for k, v in models.items()},
+        models={k: str(v) for k, v in models.items() if k in languages},
         adapter_name=str(adapter_name),
         adapter_config=adapter_config,
         length_ratio=length_ratio,
@@ -452,7 +521,8 @@ def _load_workspace(root: Path, cfg: dict, require_strings: bool = True) -> Work
         mcfg = _load_toml(d / CONFIG_NAME)
         if "members" in mcfg:
             raise ConfigError(f"{d / CONFIG_NAME}: nested workspaces are not supported")
-        project = _build_project(d, _merge_member_cfg(cfg, mcfg), require_strings)
+        project = _build_project(d, _merge_member_cfg(cfg, mcfg), require_strings,
+                                 workspace_languages=cfg.get("app", {}).get("languages", []))
         project.module = d.relative_to(root).as_posix()
         tag = mcfg.get("group") or mcfg.get("app", {}).get("group")
         if tag is not None and (not isinstance(tag, str) or not tag):
@@ -465,9 +535,9 @@ def _load_workspace(root: Path, cfg: dict, require_strings: bool = True) -> Work
     references = [m for m in members if m.reference]
     members = [m for m in members if not m.reference]
     for m in members + references:  # wire same-group siblings (term/few-shot boundary)
-        m.siblings = [Sibling(o.module, o.root, o.strings)
+        m.siblings = [Sibling(o.module, o.root, o.strings, o.language_names)
                       for o in members if o is not m and o.group == m.group]
-        m.references = [Sibling(o.module, o.root, o.strings)
+        m.references = [Sibling(o.module, o.root, o.strings, o.language_names)
                         for o in references if o is not m and o.group in ("", m.group)]
     _, prof = _resolve_profile(cfg, f"{WORKSPACE_DIR}/{WORKSPACE_CONFIG}")
     workers = int(cfg.get("ollama", {}).get("workers", prof["workers"]))

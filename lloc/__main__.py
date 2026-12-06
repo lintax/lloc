@@ -12,7 +12,7 @@ from .config import ConfigError, Workspace, load
 from .engine import TranslateInterrupted, manual_stale, plan, run_translate, run_translate_jobs
 from .fsutil import parse_duration, parse_when, utc_now_iso
 from .runlock import LockBusy, module_lock
-from .store import base_hashes, classify, load_locale, load_lock, save_lock
+from .store import base_hashes, classify, entry_hashes, entry_src, load_locale, load_lock, save_lock
 
 
 # Flags are accepted in any position (before or after the subcommand): every
@@ -132,7 +132,16 @@ def _langs(project, args) -> list[str]:
 
 # --- commands -----------------------------------------------------------
 
+def _warn_ambiguous(project) -> None:
+    """A bare code next to its own variant under a plain name (pt + pt-BR):
+    a warning only, the names stay as they are until the project sets them."""
+    mod = f"[{project.module}] " if project.module else ""
+    for w in project.ambiguous_languages():
+        print(f"{mod}warning: {w}", file=sys.stderr)
+
+
 def cmd_status(project, args) -> int:
+    _warn_ambiguous(project)
     langs = _langs(project, args)
     total = len(project.strings)
     print(f"{'lang':<10} {'ok':>5} {'missing':>8} {'stale':>6} {'orphan':>7}")
@@ -173,6 +182,7 @@ def _print_plan(work: dict[str, list[str]], total: int, mod: str = "") -> None:
 
 
 def cmd_translate(project, args) -> int:
+    _warn_ambiguous(project)
     if args.model:  # explicit A/B override beats [models] per-language pins
         project.ollama.model = args.model
         project.models = {}
@@ -324,7 +334,7 @@ def _run_fix_semantic(project, langs) -> int:
         accepted, failed, _arb = translate_batch(project, client, lang, keys, locale,
                                                  extra_note=note)
         for key, text in accepted.items():
-            locale[key] = {"text": text, "src": base_hashes(project)[key],
+            locale[key] = {"text": text, "src": entry_src(project, lang, key),
                            "model": project.ollama.model, "translated_at": utc_now_iso()}
         if accepted:
             save_locale(project.root, lang, locale, list(project.strings))
@@ -525,7 +535,6 @@ def _import_translations(project, args) -> int:
     adapter = get_adapter(project)
     langs = _langs(project, args)
     imported = adapter.import_()
-    current = base_hashes(project)
     order = list(project.strings)
     mod = f"[{project.module}] " if project.module else ""
     totals = {"imported": 0, "kept": 0, "skipped": 0}
@@ -537,6 +546,7 @@ def _import_translations(project, args) -> int:
             no_file.append(lang)
             continue
         locale = load_locale(project.root, lang)
+        current = entry_hashes(project, lang)
         new = kept = skipped = 0
         for key, text in data.items():
             if key not in current or not text.strip():
@@ -558,7 +568,7 @@ def _import_translations(project, args) -> int:
         if new or kept or skipped or args.verbose:
             print(f"{mod}[{lang}] imported {new}, kept {kept}, skipped {skipped}")
     if touched:
-        save_lock(project.root, current)  # snapshot of the base, as after translate
+        save_lock(project.root, base_hashes(project))  # snapshot of the base, as after translate
     if no_file:
         print(f"{mod}no platform file for: {', '.join(no_file)}")
     print(f"{mod}import: {totals['imported']} imported, {totals['kept']} kept, "
@@ -597,7 +607,7 @@ def cmd_set(project, args) -> int:
         print("accepted despite validation errors (--force-set)", file=sys.stderr)
 
     locale = load_locale(project.root, lang)
-    locale[args.key] = {"text": args.text, "src": base_hashes(project)[args.key],
+    locale[args.key] = {"text": args.text, "src": entry_src(project, lang, args.key),
                         "model": "manual", "translated_at": utc_now_iso()}
     save_locale(project.root, lang, locale, list(project.strings))
     written = adapter.export({lang: locale}, langs=[lang])
@@ -694,6 +704,7 @@ def cmd_translate_workspace(ws: Workspace, args) -> int:
     module_work = []
     jobs = []
     for m in ws.members:
+        _warn_ambiguous(m)
         if args.model:  # explicit A/B override beats [models] per-language pins
             m.ollama.model = args.model
             m.models = {}

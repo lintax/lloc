@@ -368,6 +368,29 @@ QA and the ensemble altogether.
 
 Further settings:
 
+- **`[app] language_names`** gives a language the name the models are told,
+  over the built-in one: `language_names = { pt = "Portuguese (Portugal)" }`.
+  A bare code means one variant by its plain name: "Portuguese" is read as
+  Brazilian and "Spanish" as whatever the model favors. That matters once the
+  bare code sits next to a variant of its own (`pt` + `pt-BR`, `es` +
+  `es-419`): `status` and `translate` then warn until the bare code is named.
+  The name is part of what an entry was translated against, so naming or
+  renaming a language marks all of its entries stale, manual fixes included
+  (a fix for one variant is not one for another), and the next `translate`
+  redoes that language alone. A project that names nothing, or gives the
+  built-in name, keeps its entries exactly as they are. The base language
+  may be named too (`en = "British English"`); that changes the prompts only
+  and marks nothing stale. In a workspace the table is inherited whole: a
+  name of a language a member does not have simply does not apply there, as
+  with `[models]`. Few-shot examples come only from siblings and reference
+  modules that call the language by the same name: a sibling's Brazilian
+  `pt` is no example for a European one.
+  **Update lloc everywhere first.** A version without `language_names` does
+  not know the name went into the entries' hashes: run on a project that
+  uses it, it sees the named language as stale and retranslates it under
+  the plain name, undoing the variant. Everyone who runs lloc on the
+  project, and its CI, needs a version that knows `language_names` before
+  the option goes into the config.
 - **`[models]`** pins a language to a model: `"lv" = "qwen3.5:9b"`. Languages
   are grouped by model, so each model loads once per run. If 25% or more of a
   language's strings go to arbitration, lloc prints `model looks weak in lv`

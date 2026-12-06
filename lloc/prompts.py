@@ -8,7 +8,6 @@ import threading
 from pathlib import Path
 
 from .config import Project, StringEntry
-from .langnames import language_name
 from .validate import strip_placeholders
 
 DEFAULT_PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts"
@@ -126,6 +125,8 @@ def select_examples(
     if lang is not None:
         from .store import load_locale
         for sib in project.siblings:
+            if sib.language_name(lang) != project.language_name(lang):
+                continue  # another variant there (pt as Brazilian, pt here as European)
             score_pool(load_locale(sib.root, lang), sib.strings, batch_keys,
                        verified_pairs(sib.root, lang))
     scored.sort(key=lambda t: (-t[0], t[1]))
@@ -135,6 +136,8 @@ def select_examples(
         style = project.placeholder_style
         texts = [strip_placeholders(e.text, style) for e in batch]
         for ref in project.references:
+            if ref.language_name(lang) != project.language_name(lang):
+                continue  # a corpus of another variant of the language
             picked += [p for p in _reference_index(ref, lang, style).search(texts)
                        if p[0] not in seen]
     return picked
@@ -266,8 +269,8 @@ def build_translate_prompt(
         # layered context: group context -> module description
         app_context=project.full_context,
         tone=project.tone or "neutral",
-        base_language=language_name(project.base_language),
-        target_language=language_name(lang),
+        base_language=project.language_name(project.base_language),
+        target_language=project.language_name(lang),
         glossary_block=glossary_block(project, lang),
         examples_block=examples,
         strings_block=strings_block(batch),

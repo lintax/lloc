@@ -11,10 +11,9 @@ from fnmatch import fnmatchcase
 
 from .config import Project
 from .fsutil import utc_now_iso
-from .hashes import text_hash
 from .ollama import OllamaBadResponse, OllamaClient, OllamaError, string_schema
 from .prompts import build_retry_prompt, build_translate_prompt
-from .store import classify, load_locale, save_locale
+from .store import classify, entry_src, load_locale, save_locale
 from .validate import check_translation
 
 _print_lock = threading.Lock()
@@ -371,7 +370,7 @@ def translate_language(
         with lock:
             result.arbitrated += len(arbitrated)
             for key, text in accepted.items():
-                locale[key] = {"text": text, "src": text_hash(project.strings[key].text),
+                locale[key] = {"text": text, "src": entry_src(project, lang, key),
                                "model": model_name, "translated_at": utc_now_iso()}
             result.translated += len(accepted)
             result.failed.update(failed)
@@ -452,7 +451,7 @@ def _judged_translate_language(
         if not texts:
             return
         for key, text in texts.items():
-            locale[key] = {"text": text, "src": text_hash(project.strings[key].text),
+            locale[key] = {"text": text, "src": entry_src(project, lang, key),
                            "model": model_name, "translated_at": utc_now_iso()}
         result.translated += len(texts)
         save_locale(project.root, lang, locale, order)
@@ -715,7 +714,7 @@ def _ensemble_batch_language(project: Project, lang: str, keys: list[str],
     def commit(pairs, verdicts, a_new, label, started) -> None:
         nonlocal judged_total, b_wins
         for key, text in a_new.items():
-            locale[key] = {"text": text, "src": text_hash(project.strings[key].text),
+            locale[key] = {"text": text, "src": entry_src(project, lang, key),
                            "model": model_a, "translated_at": utc_now_iso()}
         result.translated += len(a_new)
         agreed: dict[str, str] = {}
@@ -733,7 +732,7 @@ def _ensemble_batch_language(project: Project, lang: str, keys: list[str],
                 if k in a_new:
                     b_wins += 1
                 locale[k] = {"text": winner,
-                             "src": text_hash(project.strings[k].text),
+                             "src": entry_src(project, lang, k),
                              "model": project.ensemble_model,
                              "translated_at": utc_now_iso()}
             arbitrated[k] = (winner, f"ensemble judge picked {v}")
@@ -800,7 +799,7 @@ def _ensemble_batch_language(project: Project, lang: str, keys: list[str],
         with commit_lock:
             if b_only:
                 for k, t in b_only.items():
-                    locale[k] = {"text": t, "src": text_hash(project.strings[k].text),
+                    locale[k] = {"text": t, "src": entry_src(project, lang, k),
                                  "model": project.ensemble_model,
                                  "translated_at": utc_now_iso()}
                     result.failed.pop(k, None)
@@ -958,7 +957,7 @@ def _ensemble_run(jobs: list[tuple[Project, str, list[str]]],
             result.failed.update(failed)
             result.translated += len(accepted)
             for key, text in accepted.items():
-                locale[key] = {"text": text, "src": text_hash(project.strings[key].text),
+                locale[key] = {"text": text, "src": entry_src(project, lang, key),
                                "model": model_a, "translated_at": utc_now_iso()}
             save_locale(project.root, lang, locale, order)  # unverified-pending
             _log(f"{label}: +{len(accepted)}"
@@ -1085,7 +1084,7 @@ def _ensemble_run(jobs: list[tuple[Project, str, list[str]]],
                         b_wins += 1
                     batch_c2 += 1
                     locale[k] = {"text": winner,
-                                 "src": text_hash(project.strings[k].text),
+                                 "src": entry_src(project, lang, k),
                                  "model": project.ensemble_model,
                                  "translated_at": utc_now_iso()}
                 arbitrated[k] = (winner, f"ensemble judge picked {v}")

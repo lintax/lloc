@@ -141,13 +141,18 @@ def canonical_code(code: str) -> str:
     return "-".join(parts)
 
 
-def language_name(code: str) -> str:
+def language_name(code: str, plain: bool = False) -> str:
     """Spelled-out English name for a BCP-47 (or legacy Android) code.
-    Unknown codes are returned unchanged — never an error."""
+    Unknown codes are returned unchanged — never an error. `plain`: the name of
+    the primary subtag alone, with no qualifier of a script or region.
+    A project may name a language otherwise ([app].language_names): prompts go
+    through Project.language_name, not here."""
     if not code:
         return code
     canonical = canonical_code(code)
     parts = canonical.split("-")
+    if plain:
+        return _PRIMARY.get(parts[0], code)
     if canonical in _FULL:
         return _FULL[canonical]
     primary = _PRIMARY.get(parts[0])

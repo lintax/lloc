@@ -18,6 +18,21 @@ def base_hashes(project: Project) -> dict[str, str]:
     return {key: text_hash(e.text) for key, e in project.strings.items()}
 
 
+def entry_hashes(project: Project, lang: str) -> dict[str, str]:
+    """The src an up-to-date entry of `lang` carries, per key: the base hash,
+    salted with the language's name once [app].language_names renames it
+    (Project.name_salt), so a renamed language goes stale as a whole."""
+    salt = project.name_salt(lang)
+    if not salt:
+        return base_hashes(project)
+    return {key: text_hash(e.text + salt) for key, e in project.strings.items()}
+
+
+def entry_src(project: Project, lang: str, key: str) -> str:
+    """entry_hashes for one key."""
+    return text_hash(project.strings[key].text + project.name_salt(lang))
+
+
 # --- lock ---------------------------------------------------------------
 
 def lock_path(root: Path) -> Path:
@@ -85,7 +100,7 @@ class LangStatus:
 def classify(project: Project, lang: str, locale: dict[str, dict] | None = None) -> LangStatus:
     if locale is None:
         locale = load_locale(project.root, lang)
-    current = base_hashes(project)
+    current = entry_hashes(project, lang)
     st = LangStatus(lang=lang)
     for key, h in current.items():
         entry = locale.get(key)

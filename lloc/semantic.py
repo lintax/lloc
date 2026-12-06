@@ -45,7 +45,6 @@ def _chat_json(client: OllamaClient, prompt: str, schema: dict,
             last = e
     raise last  # type: ignore[misc]
 from .prompts import load_template, render
-from .langnames import language_name
 
 SEMANTIC_DIR = "semantic"
 
@@ -114,8 +113,8 @@ def check_texts(project: Project, lang: str, texts: dict[str, str],
     back_tpl = load_template(project, "backtranslate.txt")
     strings_block = "\n".join(f"key: {k}\ntext: {texts[k]}\n" for k in keys)
     prompt = render(back_tpl,
-                    base_language=language_name(project.base_language),
-                    target_language=language_name(lang),
+                    base_language=project.language_name(project.base_language),
+                    target_language=project.language_name(lang),
                     strings_block=strings_block)
     back = _chat_json(client, prompt, string_schema(keys),
                       retries=project.ollama.max_retries)
@@ -143,8 +142,8 @@ def check_texts(project: Project, lang: str, texts: dict[str, str],
         for k in to_judge)
     prompt = render(judge_tpl,
                     app_context=project.full_context or "(none)",
-                    base_language=language_name(project.base_language),
-                    target_language=language_name(lang),
+                    base_language=project.language_name(project.base_language),
+                    target_language=project.language_name(lang),
                     items_block=items_block)
     verdicts = _chat_json(client, prompt, string_schema(to_judge),
                           retries=project.ollama.max_retries)
@@ -177,8 +176,8 @@ def arbitrate(project: Project, lang: str, key: str, candidates: list[str],
     block = "\n".join(f'{i}: "{t}"' for i, t in zip(ids, cands))
     prompt = render(load_template(project, "arbitrate.txt"),
                     app_context=project.full_context or "(none)",
-                    base_language=language_name(project.base_language),
-                    target_language=language_name(lang),
+                    base_language=project.language_name(project.base_language),
+                    target_language=project.language_name(lang),
                     original=se.text,
                     context=se.context or "(none)",
                     candidates_block=block)
@@ -227,8 +226,8 @@ def ensemble_compare(project: Project, lang: str, pairs: dict[str, tuple[str, st
             for k in todo)
         prompt = render(load_template(project, "ensemble_direct.txt"),
                         app_context=project.full_context or "(none)",
-                        base_language=language_name(project.base_language),
-                        target_language=language_name(lang),
+                        base_language=project.language_name(project.base_language),
+                        target_language=project.language_name(lang),
                         items_block=items_block)
         schema = {"type": "object",
                   "properties": {k: {"type": "string",
@@ -246,8 +245,8 @@ def ensemble_compare(project: Project, lang: str, pairs: dict[str, tuple[str, st
     def back(texts: dict[str, str]) -> dict[str, str]:
         block = "\n".join(f"key: {k}\ntext: {texts[k]}\n" for k in todo)
         prompt = render(back_tpl,
-                        base_language=language_name(project.base_language),
-                        target_language=language_name(lang),
+                        base_language=project.language_name(project.base_language),
+                        target_language=project.language_name(lang),
                         strings_block=block)
         parsed = _chat_json(client, prompt, string_schema(todo),
                             retries=project.ollama.max_retries)
@@ -264,8 +263,8 @@ def ensemble_compare(project: Project, lang: str, pairs: dict[str, tuple[str, st
         for k in todo)
     prompt = render(load_template(project, "ensemble_judge.txt"),
                     app_context=project.full_context or "(none)",
-                    base_language=language_name(project.base_language),
-                    target_language=language_name(lang),
+                    base_language=project.language_name(project.base_language),
+                    target_language=project.language_name(lang),
                     items_block=items_block)
     schema = {"type": "object",
               "properties": {k: {"type": "string", "enum": ["agree", "c1", "c2"]}

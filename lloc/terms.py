@@ -17,10 +17,10 @@ from dataclasses import dataclass
 
 from .config import Project
 from .fsutil import atomic_write_text
+from .fsutil import utc_now_iso
 from .hashes import text_hash
-from .langnames import language_name
 from .ollama import OllamaClient, string_schema
-from .store import base_hashes, load_locale, save_locale
+from .store import entry_hashes, entry_src, load_locale, save_locale
 
 _WORD_RE = re.compile(r"[^\W\d_]{2,}")
 PREFIX = 4  # casefold + common prefix >= 4 chars folds light morphology
@@ -275,7 +275,7 @@ def heuristic_divergences(project: Project, lang: str, locale: dict[str, dict]) 
     """Warning strings; empty for non-space-segmented target languages."""
     if lang.split("-")[0] in NON_SEGMENTED_PRIMARY:
         return []
-    current = base_hashes(project)
+    current = entry_hashes(project, lang)
     warnings = []
     for term, keys in get_terms(project).items():
         ok_keys = [k for k in keys
@@ -352,7 +352,7 @@ def build_term_map(project: Project, lang: str, locale: dict[str, dict],
     from .prompts import load_template, render
 
     data = load_term_map(project, lang)
-    current = base_hashes(project)
+    current = entry_hashes(project, lang)
     template = load_template(project, "terms.txt")
     for term, keys in get_terms(project).items():
         tmap = data["terms"].setdefault(term, {})
@@ -374,8 +374,8 @@ def build_term_map(project: Project, lang: str, locale: dict[str, dict],
                 f"key: {k}\nbase: {project.strings[k].text}\ntranslation: {locale[k]['text']}\n"
                 for k, _ in batch)
             prompt = render(template, term=term,
-                            base_language=language_name(project.base_language),
-                            target_language=language_name(lang),
+                            base_language=project.language_name(project.base_language),
+                            target_language=project.language_name(lang),
                             entries_block=entries_block)
             parsed, _ = client.chat([{"role": "user", "content": prompt}],
                                     string_schema([k for k, _ in batch]))
@@ -440,7 +440,7 @@ def _choose_variant(project: Project, lang: str, d: Divergence,
             f'{k}: "{project.strings[k].text}" ({project.strings[k].context})'
             for k in ks)
         for v, ks in d.variants.items())
-    prompt = render(template, term=d.term, target_language=language_name(lang),
+    prompt = render(template, term=d.term, target_language=project.language_name(lang),
                     app_context=project.full_context, variants_block=variants_block)
     schema = {"type": "object",
               "properties": {"variant": {"type": "string", "enum": list(d.variants)}},
@@ -477,7 +477,9 @@ def fix_language(project: Project, lang: str, client: OllamaClient) -> dict:
         accepted, failed, _arb = translate_batch(project, client, lang, minority, locale,
                                            extra_note=note)
         for k, text in accepted.items():
-            locale[k] = {"text": text, "src": text_hash(project.strings[k].text)}
+            locale[k] = {"text": text, "src": entry_src(project, lang, k),
+                         "model": client.cfg.model,  # the model that wrote it ([models] pins do not apply here)
+                         "translated_at": utc_now_iso()}
         stats["retranslated"] += len(accepted)
         stats["failed"].update(failed)
         save_locale(project.root, lang, locale, order)
